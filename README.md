@@ -44,7 +44,7 @@ This installs the `prfileschanged` binary into your Go bin directory.
 
 - Go 1.23 or newer to build/install
 - `git`
-- GitHub CLI `gh`
+- [GitHub CLI](https://cli.github.com/) (`gh`)
 - A local clone of the repo you want to inspect
 
 ## Usage
@@ -78,3 +78,23 @@ Show the tool version:
 ```bash
 prfileschanged version
 ```
+
+## Development
+
+Run tests:
+
+```bash
+make test
+```
+
+Generate coverage reports:
+
+```bash
+make coverage
+```
+
+This writes:
+
+- `coverage.out` as the raw Go coverage profile
+- `coverage.txt` as the function-level coverage summary
+- `coverage.html` as the HTML coverage report
