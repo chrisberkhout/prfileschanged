@@ -40,6 +40,20 @@ func TestRunGeneratesArtifactsForPRChanges(t *testing.T) {
 
 	binaryDiff := runGitBytes(t, repo.WorkTree, "diff", "--binary", "--summary", "--find-renames", mergeBase, "HEAD", "--", "bin.dat")
 	assertFileContent(t, filepath.Join(outputRoot, "bin.dat.diff.bin"), binaryDiff)
+
+	expectedLines := []string{
+		"Wrote a version of PR changes into " + outputRoot,
+		"Added            as <path>:           1",
+		"Modified         as <path>.diff:      2",
+		"Binary modified  as <path>.diff.bin:  1",
+		"Deleted          as <path>.deleted:   1",
+		"Renamed          as <path>.renamed:   1",
+	}
+	for _, line := range expectedLines {
+		if !strings.Contains(stdout.String(), line) {
+			t.Fatalf("expected summary line %q in stdout.\ngot:\n%s", line, stdout.String())
+		}
+	}
 }
 
 func TestRunRetriesCheckoutWithForceAfterPrompt(t *testing.T) {
@@ -237,6 +251,30 @@ func TestPrepareOutputDirRequiresOverwriteWhenNonInteractive(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "rerun with --overwrite") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestPrintSummaryOmitsBinaryLineAndNarrowsColumns(t *testing.T) {
+	var stdout bytes.Buffer
+
+	printSummary(&stdout, "/tmp/example/prfileschanged", artifactSummary{
+		Added:    18,
+		Modified: 29,
+		Deleted:  4,
+		Renamed:  0,
+	})
+
+	expected := strings.Join([]string{
+		"Wrote a version of PR changes into /tmp/example/prfileschanged",
+		"",
+		"Added    as <path>:           18",
+		"Modified as <path>.diff:      29",
+		"Deleted  as <path>.deleted:    4",
+		"Renamed  as <path>.renamed:    0",
+		"",
+	}, "\n")
+	if stdout.String() != expected {
+		t.Fatalf("unexpected summary output.\nwant:\n%s\ngot:\n%s", expected, stdout.String())
 	}
 }
 

@@ -47,6 +47,14 @@ type change struct {
 	NewPath string
 }
 
+type artifactSummary struct {
+	Added      int
+	Modified   int
+	BinaryDiff int
+	Deleted    int
+	Renamed    int
+}
+
 func main() {
 	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
@@ -142,7 +150,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		}
 	}
 
-	fmt.Fprintf(stdout, "Wrote %d change artifacts to %s\n", len(changes), outputDir)
+	printSummary(stdout, outputDir, summarizeArtifacts(changes))
 	return nil
 }
 
@@ -170,6 +178,85 @@ Output rules:
 Flags:
   --overwrite   remove an existing ./%s directory without prompting
 `, outputDirName, outputDirName)
+}
+
+func summarizeArtifacts(changes []change) artifactSummary {
+	var summary artifactSummary
+	for _, ch := range changes {
+		switch ch.Status {
+		case "added", "added-binary":
+			summary.Added++
+		case "modified", "rename-modified":
+			summary.Modified++
+		case "modified-binary", "rename-binary":
+			summary.BinaryDiff++
+		case "deleted":
+			summary.Deleted++
+		case "rename":
+			summary.Renamed++
+		}
+	}
+	return summary
+}
+
+func printSummary(w io.Writer, outputDir string, summary artifactSummary) {
+	type line struct {
+		label  string
+		format string
+		count  int
+	}
+
+	lines := []line{
+		{label: "Added", format: "as <path>", count: summary.Added},
+		{label: "Modified", format: "as <path>.diff", count: summary.Modified},
+	}
+	if summary.BinaryDiff > 0 {
+		lines = append(lines, line{
+			label:  "Binary modified",
+			format: "as <path>.diff.bin",
+			count:  summary.BinaryDiff,
+		})
+	}
+	lines = append(lines,
+		line{label: "Deleted", format: "as <path>.deleted", count: summary.Deleted},
+		line{label: "Renamed", format: "as <path>.renamed", count: summary.Renamed},
+	)
+
+	labelWidth := 0
+	for _, line := range lines {
+		if len(line.label) > labelWidth {
+			labelWidth = len(line.label)
+		}
+	}
+
+	prefixes := make([]string, 0, len(lines))
+	prefixWidth := 0
+	countWidth := 1
+	for _, line := range lines {
+		labelGap := 1
+		if summary.BinaryDiff > 0 {
+			labelGap = 2
+		}
+		padding := strings.Repeat(" ", labelWidth-len(line.label)+labelGap)
+		prefix := line.label + padding + line.format + ":"
+		prefixes = append(prefixes, prefix)
+		if len(prefix) > prefixWidth {
+			prefixWidth = len(prefix)
+		}
+		if width := len(strconv.Itoa(line.count)); width > countWidth {
+			countWidth = width
+		}
+	}
+
+	fmt.Fprintf(w, "Wrote a version of PR changes into %s\n\n", outputDir)
+	gapWidth := 3
+	if summary.BinaryDiff > 0 {
+		gapWidth = 2
+	}
+	for i, line := range lines {
+		gap := prefixWidth - len(prefixes[i]) + gapWidth
+		fmt.Fprintf(w, "%s%s%*d\n", prefixes[i], strings.Repeat(" ", gap), countWidth, line.count)
+	}
 }
 
 func checkoutPR(repoRoot string, prNumber int, checkoutForce bool, stdin io.Reader, stdout, stderr io.Writer) error {
