@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -108,6 +109,134 @@ func TestRunUsesExplicitCheckoutForce(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), "Retry with --force?") {
 		t.Fatalf("did not expect retry prompt when --force was supplied:\n%s", stdout.String())
+	}
+}
+
+func TestRunFailsWhenGHAreMissing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("PATH empty semantics differ on Windows")
+	}
+
+	repo := setupOfflinePRRepo(t)
+	t.Chdir(repo.WorkTree)
+	t.Setenv("PATH", "")
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	err := run([]string{"gh", "pr", "checkout", "1119"}, strings.NewReader(""), &stdout, &stderr)
+	if err == nil {
+		t.Fatal("expected missing gh error")
+	}
+	if !strings.Contains(err.Error(), "GitHub CLI `gh` is not available in PATH") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestRunFailsWhenGitIsMissing(t *testing.T) {
+	repo := setupOfflinePRRepo(t)
+	ghBinDir := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(ghBinDir, 0o755); err != nil {
+		t.Fatalf("mkdir gh bin dir: %v", err)
+	}
+	writeFile(t, filepath.Join(ghBinDir, "gh"), []byte("#!/bin/sh\nexit 0\n"))
+	if err := os.Chmod(filepath.Join(ghBinDir, "gh"), 0o755); err != nil {
+		t.Fatalf("chmod gh stub: %v", err)
+	}
+
+	t.Chdir(repo.WorkTree)
+	t.Setenv("PATH", ghBinDir)
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	err := run([]string{"gh", "pr", "checkout", "1119"}, strings.NewReader(""), &stdout, &stderr)
+	if err == nil {
+		t.Fatal("expected missing git error")
+	}
+	if !strings.Contains(err.Error(), "git is not available in PATH") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestRunFailsOutsideGitRepo(t *testing.T) {
+	dir := t.TempDir()
+	installFakeGH(t, offlineRepo{}, false)
+
+	t.Chdir(dir)
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	err := run([]string{"gh", "pr", "checkout", "1119"}, strings.NewReader(""), &stdout, &stderr)
+	if err == nil {
+		t.Fatal("expected non-repo error")
+	}
+	if !strings.Contains(err.Error(), "current directory is not a git repository") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestPrepareOutputDirPromptsAndClearsOnYes(t *testing.T) {
+	outputDir := filepath.Join(t.TempDir(), outputDirName)
+	writeFile(t, filepath.Join(outputDir, "stale.txt"), []byte("stale\n"))
+
+	oldInteractive := isInteractiveFn
+	isInteractiveFn = func(io.Reader) bool { return true }
+	defer func() {
+		isInteractiveFn = oldInteractive
+	}()
+
+	var stdout bytes.Buffer
+	err := prepareOutputDir(outputDir, false, strings.NewReader("y\n"), &stdout)
+	if err != nil {
+		t.Fatalf("prepareOutputDir returned error: %v", err)
+	}
+	if !strings.Contains(stdout.String(), "Clear it?") {
+		t.Fatalf("expected clear prompt, got %q", stdout.String())
+	}
+	if _, err := os.Stat(filepath.Join(outputDir, "stale.txt")); !os.IsNotExist(err) {
+		t.Fatalf("expected stale file to be removed, stat err=%v", err)
+	}
+}
+
+func TestPrepareOutputDirPromptsAndAbortsOnNo(t *testing.T) {
+	outputDir := filepath.Join(t.TempDir(), outputDirName)
+	writeFile(t, filepath.Join(outputDir, "stale.txt"), []byte("stale\n"))
+
+	oldInteractive := isInteractiveFn
+	isInteractiveFn = func(io.Reader) bool { return true }
+	defer func() {
+		isInteractiveFn = oldInteractive
+	}()
+
+	var stdout bytes.Buffer
+	err := prepareOutputDir(outputDir, false, strings.NewReader("n\n"), &stdout)
+	if err == nil {
+		t.Fatal("expected abort error")
+	}
+	if err.Error() != "aborted" {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(outputDir, "stale.txt")); statErr != nil {
+		t.Fatalf("expected stale file to remain, stat err=%v", statErr)
+	}
+}
+
+func TestPrepareOutputDirRequiresOverwriteWhenNonInteractive(t *testing.T) {
+	outputDir := filepath.Join(t.TempDir(), outputDirName)
+	writeFile(t, filepath.Join(outputDir, "stale.txt"), []byte("stale\n"))
+
+	oldInteractive := isInteractiveFn
+	isInteractiveFn = func(io.Reader) bool { return false }
+	defer func() {
+		isInteractiveFn = oldInteractive
+	}()
+
+	var stdout bytes.Buffer
+	err := prepareOutputDir(outputDir, false, strings.NewReader(""), &stdout)
+	if err == nil {
+		t.Fatal("expected overwrite guidance error")
+	}
+	if !strings.Contains(err.Error(), "rerun with --overwrite") {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
